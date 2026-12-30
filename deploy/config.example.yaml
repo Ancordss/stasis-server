@@ -1,0 +1,63 @@
+# Example configuration for Stasis Server (stasisd).
+# Copy to ./config.yaml next to docker-compose.yml and adjust.
+
+data_dir: /var/lib/stasis
+
+http:
+  # The Server generates a self-signed TLS certificate and bearer token in data_dir on first boot.
+  # In production, pin the LAN/Tailscale IP (e.g. 100.x.y.z:8443) or use a firewall.
+  bind: 0.0.0.0:8443
+
+udp:
+  # Single port for video, audio, input and feedback.
+  # The iOS app uses this port (the Host IP is the same as the HTTPS base URL,
+  # unless HTTPS/WSS is behind a proxy without UDP: set advertised_host).
+  bind: 0.0.0.0:40000
+  max_datagram_bytes: 1200
+  # Optional: direct host that the Server returns as udp_host in each Session.
+  # advertised_host: 203.0.113.10
+
+instance:
+  image: redroid/redroid:14.0.0-latest   # in production, pin by digest
+  memory: 2g
+  cpus: 2
+  gpu_mode: guest        # guest = software; host = GPU (spike/hardware)
+  display_fps: 60        # Redroid display fps (without a GPU the default was 15)
+  network: stasis-internal
+  auto_provision_default: true
+
+session:
+  grace: 60s             # client can resume within this period
+  inactivity_timeout: 5s # no UDP packets from client -> suspended
+  max_concurrent: 1      # active App Sessions per Instance (Free=1)
+  idle_pause_after: 5m   # no sessions -> docker pause
+  idle_stop_after: 60m   # no sessions -> docker stop (frees RAM)
+
+uploads:
+  max_bytes: 4294967296  # 4 GiB per request (bundles/OBB)
+  keep_blobs: true       # keep APK/OBB in data_dir/blobs/<sha256> for reinstall
+  max_zip_entries: 20000
+  max_zip_uncompressed_bytes: 8589934592  # 8 GiB (anti zip-bomb)
+
+capture:
+  scrcpy_server_version: "5.2"
+  profiles:
+    phone_free:
+      width: 720
+      height: 1600
+      dpi: 320
+      fps: 30
+      video_codec: h264
+      video_bitrate_kbps: 6000
+      audio_codec: aac
+    phone_pro:
+      width: 1080
+      height: 2400
+      dpi: 420
+      fps: 60
+      video_codec: hevc
+      video_bitrate_kbps: 15000
+      audio_codec: aac
+
+logging:
+  level: info

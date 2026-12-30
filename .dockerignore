@@ -1,0 +1,16 @@
+.git
+.github
+.idea/
+.vscode/
+data/
+deploy/data/
+deploy/config.yaml
+deploy/*.log
+docs/
+.DS_Store
+**/.DS_Store
+coverage.out
+**/coverage.out
+*.test
+**/*.test
+/stasisd

@@ -1,0 +1,568 @@
+openapi: 3.0.3
+info:
+  title: Stasis Server API
+  version: "1.0.0"
+  description: |
+    Stasis Server control API. All `/v1` endpoints run over HTTPS with a self-signed TLS
+    certificate (fingerprint pinning on iOS) and `Authorization: Bearer <token>`.
+    Live signaling uses WSS `/v1/sessions/{session_id}/signal`
+    (see `docs/protocol/session-states.md`); media uses UDP v1
+    (`docs/protocol/udp-v1.md`).
+servers:
+  - url: /
+tags:
+  - name: status
+  - name: instances
+  - name: apps
+  - name: sessions
+security:
+  - bearerAuth: []
+paths:
+  /healthz:
+    get:
+      tags: [status]
+      summary: Liveness for Docker healthcheck (no auth)
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, example: ok }
+  /v1/status:
+    get:
+      tags: [status]
+      summary: Server status and configured limits
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/pairing-codes:
+    post:
+      tags: [status]
+      summary: Issue a single-use QR pairing code (5 min TTL)
+      responses:
+        "201":
+          description: Code and `stasis://pair?...` URI to display as a QR
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PairingCodeResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/pairing-codes/exchange:
+    post:
+      tags: [status]
+      summary: Exchange a QR code for the Server bearer token (no auth; single use)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PairingExchangeRequest" }
+      responses:
+        "200":
+          description: Server token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PairingExchangeResponse" }
+        "400":
+          description: Invalid JSON
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: Invalid, expired or already-used code
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/debug/logs:
+    get:
+      tags: [status]
+      summary: Recent structured Server logs (in-memory buffer, secrets redacted)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000 } }
+        - { name: after_seq, in: query, schema: { type: integer, format: int64 } }
+        - { name: level, in: query, schema: { type: string, enum: [debug, info, warn, error] } }
+      responses:
+        "200":
+          description: Recent log entries
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DebugLogsResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/instances:
+    get:
+      tags: [instances]
+      summary: List Instances managed by the Server
+      responses:
+        "200":
+          description: List
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [instances]
+                properties:
+                  instances:
+                    type: array
+                    items: { $ref: "#/components/schemas/Instance" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [instances]
+      summary: Create an additional Instance (Pro)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InstanceCreate" }
+      responses:
+        "201":
+          description: Instance created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Instance" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/instances/{instance_id}:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+    get:
+      tags: [instances]
+      summary: Get an Instance
+      responses:
+        "200":
+          description: Instance
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Instance" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [instances]
+      summary: Delete an Instance (rejects if there are active sessions)
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/instances/{instance_id}/pause:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+    post:
+      tags: [instances]
+      summary: Pause manually (requires zero preparing/active/suspended sessions)
+      responses:
+        "200":
+          description: Instance paused or pausing
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Instance" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/instances/{instance_id}/resume:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+    post:
+      tags: [instances]
+      summary: Manual wake/resume (paused or stopped → running)
+      responses:
+        "200":
+          description: Instance starting/resumed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Instance" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/instances/{instance_id}/stop:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+    post:
+      tags: [instances]
+      summary: Manual stop (requires zero preparing/active/suspended sessions)
+      responses:
+        "200":
+          description: Instance stopping
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Instance" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/instances/{instance_id}/apps:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+    get:
+      tags: [apps]
+      summary: List Apps installed in the Instance
+      responses:
+        "200":
+          description: Apps
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [apps]
+                properties:
+                  apps:
+                    type: array
+                    items: { $ref: "#/components/schemas/App" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [apps]
+      summary: Upload APK(s)/bundle and OBB; start asynchronous installation
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  items: { type: string, format: binary }
+                  description: |
+                    One or more files: a single `.apk`, splits (`base.apk` + `split_config.*.apk`),
+                    or a `.apks`/`.xapk`/`.apkm` bundle.
+                obb:
+                  type: array
+                  items: { type: string, format: binary }
+                  description: Optional OBB files (games).
+      responses:
+        "202":
+          description: Installation accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppInstall" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /v1/instances/{instance_id}/apps/{package}:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+      - $ref: "#/components/parameters/Package"
+    get:
+      tags: [apps]
+      summary: Get an installed App
+      responses:
+        "200":
+          description: App
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/App" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [apps]
+      summary: Uninstall the App (closes its App Session and removes data/OBB)
+      responses:
+        "204": { description: Uninstalled }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/instances/{instance_id}/apps/{package}/icon:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+      - $ref: "#/components/parameters/Package"
+    get:
+      tags: [apps]
+      summary: App icon
+      responses:
+        "200":
+          description: PNG
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/instances/{instance_id}/app-installs/{install_id}:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+      - name: install_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [apps]
+      summary: Query an asynchronous installation
+      responses:
+        "200":
+          description: Installation state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppInstall" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/instances/{instance_id}/apps/{package}/sessions:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+      - $ref: "#/components/parameters/Package"
+    post:
+      tags: [sessions]
+      summary: Create an App Session (asynchronous; WSS reports preparation)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SessionRequest" }
+      responses:
+        "201":
+          description: Session created in preparing state (includes session_secret once)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionCreated" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /v1/sessions/{session_id}:
+    parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [sessions]
+      summary: App Session state
+      responses:
+        "200":
+          description: Session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [sessions]
+      summary: Close the App Session immediately (no grace)
+      responses:
+        "204": { description: Closed }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    InstanceId:
+      name: instance_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Package:
+      name: package
+      in: path
+      required: true
+      schema: { type: string, example: org.fdroid.fdroid }
+  responses:
+    Unauthorized:
+      description: Missing or invalid token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Resource does not exist
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: State conflict (existing session, concurrency limit, Instance busy)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    PayloadTooLarge:
+      description: Upload exceeds `uploads.max_bytes`
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unprocessable:
+      description: Invalid APK/bundle or unsupported capabilities
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    PairingCodeResponse:
+      type: object
+      required: [code, expires_at, pairing_uri]
+      properties:
+        code: { type: string }
+        expires_at: { type: string, format: date-time }
+        pairing_uri:
+          type: string
+          example: stasis://pair?v=1&url=https%3A%2F%2Fstasis.example.com&code=...&pin=...
+    PairingExchangeRequest:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: { type: string }
+    PairingExchangeResponse:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string }
+    DebugLogEntry:
+      type: object
+      required: [seq, time, level, message]
+      properties:
+        seq: { type: integer, format: int64 }
+        time: { type: string, format: date-time }
+        level: { type: string }
+        message: { type: string }
+        attrs:
+          type: object
+          additionalProperties: { type: string }
+    DebugLogsResponse:
+      type: object
+      required: [entries, latest_seq, dropped]
+      properties:
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/DebugLogEntry" }
+        latest_seq: { type: integer, format: int64 }
+        dropped: { type: integer, format: int64 }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: session_already_exists
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+    ServerStatus:
+      type: object
+      required: [version, udp_port, default_instance_id, limits]
+      properties:
+        version: { type: string, example: 0.1.0 }
+        tls_fingerprint:
+          type: string
+          description: SHA-256 hex (lowercase) of the self-signed certificate; used for pinning.
+          example: "<TLS_FINGERPRINT>"
+        udp_port: { type: integer, example: 40000 }
+        default_instance_id: { type: string, format: uuid }
+        limits: { $ref: "#/components/schemas/Limits" }
+    Limits:
+      type: object
+      required: [max_concurrent_sessions, session_grace_seconds, inactivity_timeout_seconds, idle_pause_after_seconds, idle_stop_after_seconds, max_upload_bytes]
+      properties:
+        max_concurrent_sessions: { type: integer, example: 1 }
+        session_grace_seconds: { type: integer, example: 60 }
+        inactivity_timeout_seconds: { type: integer, example: 5 }
+        idle_pause_after_seconds: { type: integer, example: 300 }
+        idle_stop_after_seconds: { type: integer, example: 3600 }
+        max_upload_bytes: { type: integer, format: int64, example: 4294967296 }
+    InstanceState:
+      type: string
+      enum: [stopped, starting, running, paused, stopping]
+    Instance:
+      type: object
+      required: [id, name, state, is_default, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        state: { $ref: "#/components/schemas/InstanceState" }
+        is_default: { type: boolean }
+        created_at: { type: string, format: date-time }
+    InstanceCreate:
+      type: object
+      properties:
+        name: { type: string, maxLength: 64 }
+    App:
+      type: object
+      required: [instance_id, package, label, version_code, version_name, icon_url, installed_at]
+      properties:
+        instance_id: { type: string, format: uuid }
+        package: { type: string }
+        label: { type: string }
+        version_code: { type: integer, format: int64 }
+        version_name: { type: string }
+        icon_url: { type: string, example: /v1/instances/00000000-0000-0000-0000-000000000000/apps/org.fdroid.fdroid/icon }
+        size_bytes: { type: integer, format: int64 }
+        installed_at: { type: string, format: date-time }
+    AppInstallState:
+      type: string
+      enum: [validating, installing, installed, failed]
+    AppInstall:
+      type: object
+      required: [id, instance_id, state, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        instance_id: { type: string, format: uuid }
+        state: { $ref: "#/components/schemas/AppInstallState" }
+        package: { type: string }
+        label: { type: string }
+        error:
+          allOf:
+            - $ref: "#/components/schemas/Error"
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SessionCapabilities:
+      type: object
+      properties:
+        max_width: { type: integer, example: 720 }
+        max_height: { type: integer, example: 1600 }
+        max_fps: { type: integer, example: 30 }
+        video_codecs:
+          type: array
+          items: { type: string, enum: [h264, hevc] }
+        audio_codecs:
+          type: array
+          items: { type: string, enum: [aac] }
+        max_bitrate_kbps: { type: integer, example: 4000 }
+        orientation:
+          type: string
+          enum: [portrait, landscape]
+    SessionRequest:
+      type: object
+      properties:
+        capabilities: { $ref: "#/components/schemas/SessionCapabilities" }
+    SessionState:
+      type: string
+      enum: [preparing, active, suspended, closed]
+    SessionParams:
+      type: object
+      required: [width, height, dpi, fps, video_codec, video_bitrate_kbps, audio_codec]
+      properties:
+        width: { type: integer, example: 720 }
+        height: { type: integer, example: 1600 }
+        dpi: { type: integer, example: 320 }
+        fps: { type: integer, example: 30 }
+        video_codec: { type: string, enum: [h264, hevc] }
+        video_bitrate_kbps: { type: integer, example: 3000 }
+        audio_codec: { type: string, enum: [aac] }
+    Session:
+      type: object
+      required: [id, instance_id, package, state, created_at, signal_url, udp_port]
+      properties:
+        id: { type: string, format: uuid }
+        instance_id: { type: string, format: uuid }
+        package: { type: string }
+        state: { $ref: "#/components/schemas/SessionState" }
+        signal_url: { type: string, example: /v1/sessions/00000000-0000-0000-0000-000000000000/signal }
+        udp_port: { type: integer, example: 40000 }
+        udp_host:
+          type: string
+          description: Alternate host for UDP when HTTPS/WSS is behind a proxy that does not forward UDP (e.g. Cloudflare). If omitted, the client uses the host of the HTTPS profile.
+          example: 203.0.113.10
+        params: { $ref: "#/components/schemas/SessionParams" }
+        reason: { type: string, example: grace_expired }
+        created_at: { type: string, format: date-time }
+    SessionCreated:
+      allOf:
+        - $ref: "#/components/schemas/Session"
+        - type: object
+          required: [session_secret]
+          properties:
+            session_secret:
+              type: string
+              description: 32 bytes base64url; delivered only at creation

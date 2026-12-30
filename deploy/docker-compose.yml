@@ -1,0 +1,23 @@
+# Stasis Server — Phase 1 deployment.
+# Redroid is NOT declared here: the Server creates/manages Instances via the Docker Engine API (ADR-0001).
+# Copy deploy/config.example.yaml to deploy/config.yaml and adjust bind/IP before starting.
+services:
+  stasisd:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: stasis-server:dev
+    container_name: stasisd
+    network_mode: host          # custom UDP + direct HTTP bind; no NAT on media
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      STASIS_CONFIG: /etc/stasis/config.yaml
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./config.yaml:/etc/stasis/config.yaml:ro
+      # Same absolute path on host and container: the Server passes this host path
+      # to Docker when creating Redroid containers (bind /data). If you change data_dir
+      # in config.yaml, also change this path and keep host=container equality.
+      - /var/lib/stasis:/var/lib/stasis
+    # The Server process is not privileged; the Redroid Instances it creates are (see docs/architecture.md).

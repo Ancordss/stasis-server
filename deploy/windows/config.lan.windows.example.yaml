@@ -1,0 +1,62 @@
+# Stasis Server for LAN testing on Windows/WSL2 (6 vCPU / 32 GB host).
+# Copy to deploy/config.yaml inside WSL Ubuntu.
+data_dir: /var/lib/stasis
+
+http:
+  bind: 0.0.0.0:8443
+
+udp:
+  bind: 0.0.0.0:40000
+  max_datagram_bytes: 1200
+  # On a LAN, if the iPad uses https://<WINDOWS_LAN_IP>:8443 as the base URL,
+  # udp_host is derived from that host and usually does not need to be set.
+  # If you use a hostname/proxy for HTTPS and another host for UDP, uncomment:
+  # advertised_host: 192.0.2.50
+
+instance:
+  image: redroid/redroid:14.0.0-latest
+  # Adjust memory if Windows needs more headroom.
+  memory: 6g
+  cpus: 6
+  # Redroid on WSL2 still uses a software encoder; the GPU is not exposed as /dev/dri.
+  gpu_mode: guest
+  display_fps: 60
+  network: stasis-internal
+  auto_provision_default: true
+
+session:
+  grace: 60s
+  inactivity_timeout: 5s
+  max_concurrent: 1
+  idle_pause_after: 10m
+  idle_stop_after: 60m
+
+uploads:
+  max_bytes: 4294967296
+  keep_blobs: true
+  max_zip_entries: 20000
+  max_zip_uncompressed_bytes: 8589934592
+
+capture:
+  scrcpy_server_version: "5.2"
+  profiles:
+    phone_free:
+      width: 720
+      height: 1600
+      dpi: 320
+      fps: 30
+      video_codec: h264
+      video_bitrate_kbps: 6000
+      audio_codec: aac
+    phone_pro:
+      width: 1080
+      height: 2400
+      dpi: 420
+      fps: 60
+      video_codec: hevc
+      video_bitrate_kbps: 15000
+      audio_codec: aac
+
+logging:
+  # DEBUG to see capture media rate / client stats from the app (Server Logs).
+  level: debug

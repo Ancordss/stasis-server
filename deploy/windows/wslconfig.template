@@ -1,0 +1,15 @@
+# Copy to %USERPROFILE%\.wslconfig on Windows (adjust memory/CPUs).
+# Requires a recent Windows 11 + WSL 2.0+ for networkingMode=mirrored.
+# mirrored lets the iPad reach TCP 8443 and UDP 40000 via the Windows LAN IP.
+# Negative instanceIdleTimeout/vmIdleTimeout prevent WSL from shutting down the
+# distro/VM from inactivity (on WSL 3 the distro default is ~15 s and kills Docker/Redroid).
+[general]
+instanceIdleTimeout=-1
+
+[wsl2]
+kernel=C:\\wsl-kernel\\bzImage-redroid-binderfs
+memory=16GB
+processors=8
+nestedVirtualization=true
+networkingMode=mirrored
+vmIdleTimeout=-1
